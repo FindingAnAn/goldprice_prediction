@@ -1,200 +1,26 @@
-# Pipeline Guide
+# Quy trình dự báo GC=F
 
-## 1. Mục tiêu
+## 1. Dữ liệu đầu vào
 
-Pipeline tạo 10 giá trị Open tương ứng 10 phiên giao dịch tiếp theo. Một run
-hoàn chỉnh phải có dữ liệu mới, benchmark leakage-safe, artifact filesystem và
-bản ghi trong PostgreSQL.
+- Yahoo Finance cung cấp OHLCV của GC=F và sáu thị trường liên quan. Mốc lấy phiên hoàn tất là 18 giờ New York. Ngày của nến là ngày giao dịch trên nguồn.
+- FRED cung cấp DFII10, DGS10 và USEPUINDXD. Pipeline giả định độ trễ một ngày lịch. CFTC dùng ngày báo cáo cộng ba ngày lịch. Ngày công bố thực tế có thể lệch do nghỉ lễ hoặc công bố muộn. Các bản sửa đổi lịch sử của FRED có thể ảnh hưởng backtest.
+- Mỗi lần chạy lưu ba Parquet trong `data/lake/dt=YYMMDD/<run_id>/`. Ngày partition theo giờ Việt Nam, run ID theo UTC. Cùng một khóa mà khác giá trị sẽ làm bước kiểm tra snapshot dừng.
 
-## 2. Luồng chuẩn
+## 2. Spark tạo phiên
 
-```text
-prepare schema
-  -> register forecasting.model_runs(status=running)
-  -> truncate raw/staging/features
-  -> ingest API từ 2010-01-01
-  -> validate nguồn bắt buộc
-  -> build staging + clean
-  -> build SQL features + targets
-  -> load training frame
-  -> sequence models + direct tabular models
-  -> rolling evaluation và model selection
-  -> refit production models
-  -> forecast 10 Open
-  -> persist file + DB + resource metrics
-  -> complete/failed run
-```
+Gộp các mã theo ngày trong một lần tổng hợp. Full join giữ ngày công bố rơi ngoài phiên vàng. Window theo ngày lấy quan sát gần nhất đã có tại mỗi phiên rồi lọc về lịch GC=F. Phép chia cho 0 trả NULL. Spark chỉ đưa bảng một dòng mỗi phiên về pandas và lưu `features/sessions.parquet`. Thư mục tạm chỉ được đổi tên sau khi kiểm tra đủ số dòng và khóa duy nhất.
 
-Schema `forecasting` không bị truncate. Nếu ingest hoặc training lỗi, run được
-đánh dấu `failed` và error được lưu.
+## 3. Huấn luyện và kiểm thử
 
-## 3. Lệnh vận hành
+- Mỗi cửa sổ gồm 10 phiên. Sáu cửa sổ đầu dùng để chọn model theo trung bình RMSE ở bước 1, 3, 5, 7, 10 rồi MAE nếu hòa. Cửa sổ thứ bảy dành cho test.
+- Năm model chuỗi giữ trọng số cố định khi đánh giá cuốn chiếu. Tỷ lệ dữ liệu có mặt dùng để chọn biến được tính trước cửa sổ đầu tiên.
+- Ba model hồi quy trực tiếp fit lại tại từng mốc. Với bước h, hàng huấn luyện cuối cùng cách mốc dự báo h phiên để nhãn đã quan sát được. Biến lịch dùng lịch làm việc liên bang Mỹ ước tính. Ridge và XGBoost còn được kết hợp thành một dự báo thứ chín.
+- Dự báo triển khai dùng dữ liệu đến phiên cuối. Khoảng 80% và 95% lấy phân vị sai số tuyệt đối từ cả bảy cửa sổ theo từng bước. Mỗi bước chỉ có bảy sai số. SHAP theo nhóm đo chênh lệch khi thay đầu vào bằng giá trị phiên trước.
 
-### Kiểm tra trước khi chạy
+## 4. Đầu ra
 
-```powershell
-python scripts/check_environment.py
-python scripts/check_data_freshness.py
-```
+`data/predictions/open_10d/<run_id>/` chứa leaderboard, test_predictions, test_metrics, open_predictions, group_shap và model. Kiểm tra dự đoán sau khi nạp lại model trước khi cập nhật `models/open_forecast/latest.json`.
 
-### Full refresh dữ liệu
+`evaluate_parquet.py` ghép phiên thực tế theo thứ tự sau ngày chốt và cập nhật `realized.csv` khi có thêm phiên. Website lấy 252 phiên gần nhất, 10 dự báo và MAE của đủ 10 dòng test từ `web/data.js`. Mỗi mốc thời gian trên biểu đồ tương ứng khoảng 21 phiên mỗi tháng.
 
-```powershell
-python scripts/run_ingestion.py
-```
-
-Lệnh này phá hủy và dựng lại dữ liệu trong `raw`, `staging`, `features`. Không
-chạy nếu muốn giữ snapshot raw hiện tại.
-
-### Full forecast
-
-```powershell
-python scripts/run_open_forecast.py
-```
-
-Mặc định:
-
-- `--windows 6`
-- `--max-steps 100`
-- random seed `42`
-
-Smoke test:
-
-```powershell
-python scripts/run_open_forecast.py --windows 2 --max-steps 2
-```
-
-### Chỉ rebuild feature
-
-```powershell
-python scripts/rebuild_features.py
-```
-
-### Chỉ benchmark sequence
-
-```powershell
-python scripts/benchmark_deep_models.py
-```
-
-### EDA
-
-```powershell
-python scripts/run_eda.py --no-plots
-python scripts/analyze_dataset.py
-python scripts/analyze_similarity.py
-```
-
-## 4. Validation gate
-
-Sau full refresh, pipeline dừng nếu thiếu:
-
-- gold primary;
-- Yahoo `GC=F`;
-- FRED `DFII10`;
-- FRED `USEPUINDXD`;
-- CFTC gold;
-- ít nhất 1.000 dòng trong `staging.daily_master`;
-- ít nhất 1.000 dòng trong `features.master_features` và `target_labels`.
-
-EIA có fallback Yahoo. Các ticker phụ có thể thiếu mà không chặn toàn bộ run,
-nhưng độ phủ của chúng được kiểm tra trước khi vào sequence model.
-
-## 5. Feature pipeline
-
-Thứ tự SQL cố định:
-
-1. price indicators;
-2. momentum;
-3. trend;
-4. macro;
-5. ratios;
-6. target Open 1–10;
-7. sliding windows;
-8. EWMA;
-9. seasonality/analogs;
-10. market drivers;
-11. master feature join.
-
-`features.target_labels` không được join vào `features.master_features`.
-
-## 6. Modeling
-
-### Sequence models
-
-- TiDE: multivariate historical exogenous.
-- PatchTST: univariate theo implementation NeuralForecast hiện tại.
-- N-HiTS: multivariate, multi-resolution.
-- DLinear/NLinear: univariate linear sequence controls.
-
-### Direct tabular models
-
-- RidgeDirect;
-- XGBoostDirect;
-- LightGBMDirect;
-- RidgeXGBoostBlend.
-
-Mỗi horizon 1–10 có estimator riêng, target là
-`log(future_open/current_close)`. Training dùng sliding window 1.260 phiên và
-feature windows 5/10/21/63/126/252 phiên.
-
-Thiết lập chuẩn:
-
-- input window: 252 phiên;
-- validation tail: 63 phiên;
-- target transform: `log(gold_open)`;
-- robust scaling;
-- horizon train: 10;
-- evaluation horizon: 1, 3, 5, 7, 10;
-- exogenous coverage tối thiểu: 80%;
-- rolling windows không shuffle.
-
-Model được chọn theo mean rolling RMSE trên cùng sáu cửa sổ đánh giá.
-
-## 7. Logging và artifact
-
-Mỗi run có:
-
-- human log `run.log`;
-- structured JSON Lines `run.jsonl`;
-- metadata/config/library versions;
-- candidate leaderboard và per-horizon metrics;
-- rolling/future predictions;
-- model artifacts;
-- stage duration, CPU, RAM, I/O và model size.
-
-Run ID nối tất cả file với các bảng trong schema `forecasting`.
-
-## 8. Reconciliation
-
-Khi ngày dự báo đã có actual Open:
-
-```powershell
-python scripts/reconcile_open_forecasts.py
-```
-
-Lệnh cập nhật `actual_open`, absolute error, percentage error và
-`evaluated_at` trong `forecasting.open_predictions`.
-
-## 9. Xử lý lỗi
-
-- API lỗi: xem `run.log`, `run.jsonl` và kết quả freshness.
-- DB lỗi: kiểm tra `.env`, chạy `check_environment.py`.
-- CFTC trống: kiểm tra current report và annual ZIP cache.
-- Sequence chỉ còn ít dòng: xem `feature_columns.json`; feature độ phủ thấp phải
-  nằm trong `excluded_sequence_exogenous_features`.
-- Deep model chậm: giảm windows/steps để smoke test, không dùng kết quả đó làm
-  benchmark chính thức.
-- Forecast date lệch ngày nghỉ sàn: đây là lịch ước lượng; cần CME calendar nếu
-  sử dụng vận hành.
-
-## 10. Definition of Done
-
-Một run đạt yêu cầu khi:
-
-- `model_runs.status = completed`;
-- có đúng 10 dòng forecast;
-- có đủ sequence, direct tabular và fixed-weight ensemble candidates;
-- có metric theo horizon;
-- model artifacts reload/predict giống trước khi lưu;
-- log và resource metrics tồn tại;
-- `as_of_date` bằng phiên vàng hoàn tất mới nhất trong feature table.
+Airflow 2.10 chạy hai tác vụ tuần tự lúc 08 giờ Việt Nam. Worker cần `GOLD_PROJECT_ROOT`, `GOLD_PYTHON`, Java 17 và môi trường dự báo. DAG chỉ xuất web tại máy chạy job.

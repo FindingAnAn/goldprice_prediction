@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
 import threading
 import time
+from dataclasses import asdict, dataclass
+from typing import Self
 
 import psutil
 
@@ -127,7 +128,7 @@ class StageTimer:
         self.sink = sink
         self._started = 0.0
 
-    def __enter__(self) -> "StageTimer":
+    def __enter__(self) -> Self:
         self._started = time.perf_counter()
         return self
 

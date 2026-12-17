@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import time
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
@@ -25,7 +25,7 @@ from config.settings import (
     TABULAR_FORECAST_TRAINING_WINDOW,
     TABULAR_FORECAST_WINDOWS,
 )
-from src.modeling.open_forecast import next_estimated_session_dates
+from src.modeling.open_forecast import SESSION_DAY, next_estimated_session_dates
 
 
 @dataclass(frozen=True)
@@ -140,7 +140,14 @@ def _future_calendar_frame(
     production_date: pd.Timestamp | None = None,
 ) -> pd.DataFrame:
     if production_date is None:
-        future_dates = pd.Series(index, index=index).shift(-horizon)
+        # Estimate each horizon at its origin, including unexpected session gaps.
+        dates = np.busday_offset(
+            index.to_numpy(dtype="datetime64[D]"),
+            horizon,
+            roll="backward",
+            busdaycal=SESSION_DAY.calendar,
+        )
+        future_dates = pd.Series(dates, index=index)
     else:
         future_dates = pd.Series(production_date, index=index)
     month = future_dates.dt.month.astype(float)
@@ -610,8 +617,8 @@ def predict_direct_model(
 
 
 __all__ = [
-    "DirectForecastModel",
     "DirectForecastEnsemble",
+    "DirectForecastModel",
     "TabularBenchmarkResult",
     "benchmark_tabular_models",
     "build_tabular_feature_frame",

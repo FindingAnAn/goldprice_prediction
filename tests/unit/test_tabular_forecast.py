@@ -2,9 +2,17 @@ import numpy as np
 import pandas as pd
 
 from src.modeling.tabular_forecast import (
+    _future_calendar_frame,
     _training_bounds,
     build_tabular_feature_frame,
 )
+
+
+def test_calendar_features_do_not_use_future_session_gaps():
+    index = pd.to_datetime(["2026-01-30", "2026-02-02", "2026-02-03"])
+    original = _future_calendar_frame(index, 1)
+    missing_session = _future_calendar_frame(index.delete(1), 1)
+    pd.testing.assert_series_equal(original.iloc[0], missing_session.iloc[0])
 
 
 def test_tabular_features_use_only_current_and_historical_values():

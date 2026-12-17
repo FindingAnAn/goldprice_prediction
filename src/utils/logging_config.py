@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from contextvars import ContextVar
-from datetime import datetime, timezone
 import json
 import logging
 import os
-from pathlib import Path
 import sys
+from collections.abc import Mapping
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from pathlib import Path
+from types import MappingProxyType
 from typing import Any
-
 
 _LOG_LEVEL_MAP: dict[str, int] = {
     "DEBUG": logging.DEBUG,
@@ -20,9 +21,9 @@ _LOG_LEVEL_MAP: dict[str, int] = {
     "CRITICAL": logging.CRITICAL,
 }
 _DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
-_LOG_CONTEXT: ContextVar[dict[str, Any]] = ContextVar(
+_LOG_CONTEXT: ContextVar[Mapping[str, Any]] = ContextVar(
     "gold_prediction_log_context",
-    default={},
+    default=MappingProxyType({}),
 )
 _STANDARD_RECORD_FIELDS = set(logging.makeLogRecord({}).__dict__) | {
     "message",
@@ -46,7 +47,7 @@ class _JsonFormatter(logging.Formatter):
         payload: dict[str, Any] = {
             "timestamp": datetime.fromtimestamp(
                 record.created,
-                tz=timezone.utc,
+                tz=UTC,
             ).isoformat(),
             "level": record.levelname,
             "logger": record.name,

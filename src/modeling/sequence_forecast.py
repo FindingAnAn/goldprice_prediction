@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import time
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
@@ -17,7 +17,6 @@ from config.settings import (
     DEEP_FORECAST_MODELS,
     DEEP_FORECAST_VALIDATION_SIZE,
 )
-from src.pipelines.eda_data import load_master_features
 
 
 @dataclass(frozen=True)
@@ -37,15 +36,14 @@ class SequenceBenchmarkResult:
 
 
 def _prepare_sequence_data(
-    master_features: pd.DataFrame | None = None,
+    master_features: pd.DataFrame,
+    *,
+    reserved_rows: int = 0,
+    fitted_features: tuple[str, ...] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, tuple[str, ...], tuple[str, ...]]:
     """Build a causally imputed sequence frame without shortening to 3 years."""
 
-    master = (
-        master_features.copy()
-        if master_features is not None
-        else load_master_features()
-    ).sort_index()
+    master = master_features.copy().sort_index()
     master = master.replace([np.inf, -np.inf], np.nan)
     target_mask = master["gold_open"].notna()
     candidate_features = [
@@ -53,8 +51,10 @@ def _prepare_sequence_data(
         for column in DEEP_FORECAST_HIST_EXOG
         if column in master.columns
     ]
-    coverage = master.loc[target_mask, candidate_features].notna().mean()
-    used = tuple(
+    # Freeze feature selection before the first validation origin.
+    history = master.loc[target_mask, candidate_features]
+    coverage = history.iloc[: len(history) - reserved_rows].notna().mean()
+    used = fitted_features if fitted_features is not None else tuple(
         column
         for column in candidate_features
         if float(coverage[column]) >= DEEP_FORECAST_MIN_EXOG_COVERAGE
@@ -93,7 +93,7 @@ def _build_model(
     historical_exogenous: tuple[str, ...],
     max_steps: int,
 ) -> object:
-    from neuralforecast.models import DLinear, NHITS, NLinear, PatchTST, TiDE
+    from neuralforecast.models import NHITS, DLinear, NLinear, PatchTST, TiDE
 
     common = {
         "h": max(DEEP_FORECAST_HORIZONS),
@@ -204,14 +204,14 @@ def _metric_rows(
 def benchmark_sequence_models(
     n_windows: int,
     max_steps: int,
-    master_features: pd.DataFrame | None = None,
+    master_features: pd.DataFrame,
 ) -> SequenceBenchmarkResult:
     """Train sequence models on identical leakage-safe rolling windows."""
 
     from neuralforecast import NeuralForecast
 
     sequence, neural_frame, used, excluded = _prepare_sequence_data(
-        master_features
+        master_features, reserved_rows=n_windows * max(DEEP_FORECAST_HORIZONS)
     )
     rolling_frames: list[pd.DataFrame] = []
     future_frames: list[pd.DataFrame] = []

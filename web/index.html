@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kim · Giá vàng kỳ hạn và dự báo</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="data.js"></script>
+<script defer src="chart.js"></script>
+</head>
+<body>
+<header><nav><strong><i></i>Kim</strong><a href="#gia">Thị trường</a><a href="#dubao">Dự báo</a>
+<span>GC=F &nbsp; / &nbsp; USD/oz</span></nav></header>
+<main id="gia">
+<div class="heading"><div><small>VÀNG KỲ HẠN &nbsp; / &nbsp; COMEX</small>
+<h1>Giá vàng thế giới</h1></div><div id="stamp"></div></div>
+<section class="layout">
+<article>
+<div class="summary"><div><label>Giá đóng cửa</label><div id="price"></div><b id="change"></b></div>
+<div id="stats"></div></div>
+<div class="tools"><div><span class="dot"></span>Đóng cửa <span class="dot blue"></span>Dự báo mở cửa</div>
+<div id="periods"><button value="21">1T</button><button value="63">3T</button><button value="126">6T</button><button value="252">1N</button></div></div>
+<div class="plot"><canvas aria-label="Giá đóng cửa và dự báo mở cửa theo phiên"></canvas><output hidden></output></div>
+</article>
+<aside><small>DỰ BÁO MỞ CỬA</small>
+<h2 id="next"></h2><div id="estimate"></div><b id="difference"></b>
+<hr><label>Khoảng dự báo thực nghiệm 80%</label><h3 id="band"></h3>
+<div class="line"></div><hr>
+<div id="quality"></div><a href="#dubao">Xem cả 10 phiên <span>↓</span></a>
+</aside></section>
+<section id="dubao"><h2>Dự báo 10 phiên tiếp theo</h2>
+<p>Ngày giao dịch ước tính. Mức thay đổi tính từ giá đóng cửa của phiên cuối trong dữ liệu.</p>
+<div class="scroll"><table><thead><tr><th>Ngày dự kiến</th><th>Mở cửa (USD/oz)</th><th>Thay đổi</th><th>Cận dưới 80%</th><th>Cận trên 80%</th></tr></thead><tbody></tbody></table></div>
+</section>
+<footer>Nguồn giá GC=F · Yahoo Finance &nbsp; / &nbsp; Mô phỏng theo dữ liệu cuối phiên. Khoảng dự báo dựa trên sai số lịch sử của mô hình.</footer>
+</main></body></html>

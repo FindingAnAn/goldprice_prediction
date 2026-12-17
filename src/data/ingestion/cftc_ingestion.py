@@ -10,8 +10,7 @@ from zipfile import ZipFile
 import pandas as pd
 import requests
 
-from src.data.storage.postgres_client import upsert_dataframe
-from src.utils.config_loader import (
+from config.settings import (
     CFTC_CURRENT_URL,
     CFTC_FIRST_DISAGGREGATED_YEAR,
     CFTC_GOLD_CONTRACT_CODE,
@@ -19,7 +18,6 @@ from src.utils.config_loader import (
     CFTC_PATH,
     DATA_END_DATE,
     DATA_START_DATE,
-    PG_SCHEMA_RAW,
 )
 from src.utils.logging_config import get_logger
 
@@ -215,24 +213,9 @@ def fetch_cftc_gold_positioning(
     frames: list[pd.DataFrame] = []
     with requests.Session() as session:
         for year in range(first_year, end_date.year + 1):
-            try:
-                payload = _load_archive_bytes(year, cache_dir, session)
-                frames.append(parse_cftc_gold_archive(payload))
-            except Exception:
-                logger.exception(
-                    "CFTC archive ingestion failed",
-                    extra={"source": "cftc", "year": year},
-                )
-        try:
-            frames.append(fetch_cftc_current_positioning(session))
-        except Exception:
-            logger.exception(
-                "Current CFTC report ingestion failed",
-                extra={"source": "cftc", "url": CFTC_CURRENT_URL},
-            )
-
-    if not frames:
-        return pd.DataFrame()
+            payload = _load_archive_bytes(year, cache_dir, session)
+            frames.append(parse_cftc_gold_archive(payload))
+        frames.append(fetch_cftc_current_positioning(session))
     result = (
         pd.concat(frames, ignore_index=True)
         .drop_duplicates(
@@ -245,40 +228,3 @@ def fetch_cftc_gold_positioning(
         (pd.to_datetime(result["report_date"]).dt.date >= start_date)
         & (pd.to_datetime(result["available_date"]).dt.date <= end_date)
     ].reset_index(drop=True)
-
-
-def ingest_cftc_gold_positioning(
-    start: str = DATA_START_DATE,
-    end: str | None = DATA_END_DATE,
-) -> int:
-    """Fetch and upsert CFTC gold positioning observations."""
-
-    frame = fetch_cftc_gold_positioning(start=start, end=end)
-    if frame.empty:
-        logger.warning("CFTC gold positioning returned no rows")
-        return 0
-    rows = upsert_dataframe(
-        frame,
-        table="cftc_gold_positioning",
-        schema=PG_SCHEMA_RAW,
-        conflict_cols=["report_date", "contract_code"],
-    )
-    logger.info(
-        "CFTC gold positioning ingested",
-        extra={
-            "source": "cftc",
-            "rows": rows,
-            "latest_available_date": str(frame["available_date"].max()),
-        },
-    )
-    return rows
-
-
-__all__ = [
-    "fetch_cftc_current_positioning",
-    "fetch_cftc_gold_positioning",
-    "ingest_cftc_gold_positioning",
-    "parse_cftc_gold_archive",
-    "parse_cftc_gold_current",
-    "parse_cftc_gold_frame",
-]

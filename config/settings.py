@@ -17,7 +17,7 @@ RAW_DIR           = DATA_DIR / "raw"
 RAW_INCOMING_DIR  = RAW_DIR / "incoming"
 PROCESSED_DIR     = DATA_DIR / "processed"
 FEATURES_DIR      = DATA_DIR / "features"
-SQL_DIR           = PROJECT_ROOT / "sql"
+
 LOGS_DIR          = PROJECT_ROOT / "logs"
 PREDICTIONS_DIR   = DATA_DIR / "predictions"
 
@@ -25,7 +25,6 @@ PREDICTIONS_DIR   = DATA_DIR / "predictions"
 FREEGOLD_PATH     = RAW_INCOMING_DIR / "freegoldapi"
 YFINANCE_PATH     = RAW_INCOMING_DIR / "yfinance"
 FRED_PATH         = RAW_INCOMING_DIR / "fred"
-EIA_PATH          = RAW_INCOMING_DIR / "eia"
 CFTC_PATH         = RAW_INCOMING_DIR / "cftc"
 
 # ─────────────────────────────────────────────
@@ -68,12 +67,11 @@ POINT_IN_TIME_UNSAFE_FEATURE_COLUMNS = (
 )
 
 # ─────────────────────────────────────────────
-# 3. POSTGRESQL SCHEMAS
 # ─────────────────────────────────────────────
-PG_SCHEMA_RAW      = "raw"
-PG_SCHEMA_STAGING  = "staging"
-PG_SCHEMA_FEATURES = "features"
-PG_SCHEMA_FORECASTING = "forecasting"
+
+
+
+
 
 # ─────────────────────────────────────────────
 # 4. FREEGOLDAPI (không cần key)
@@ -90,15 +88,15 @@ FREEGOLD_URLS = {
 # DXY — Dollar Index (DX-Y.NYB)
 # Silver Futures (SI=F)
 # S&P 500 (^GSPC)
-# Oil futures đã có từ EIA; dùng yfinance làm fallback
+# Oil futures are sourced from Yahoo Finance.
 YFINANCE_OHLCV_TICKERS = [
     "GC=F",       # Gold Futures  → gold OHLCV + volume
     "DX-Y.NYB",   # US Dollar Index (DXY) OHLCV
     "SI=F",       # Silver Futures
     "^GSPC",      # S&P 500
     "^VIX",       # CBOE VIX (chỉ có Close)
-    "CL=F",       # WTI Oil (fallback EIA)
-    "BZ=F",       # Brent Oil (fallback EIA)
+    "CL=F",       # WTI futures
+    "BZ=F",       # Brent futures
     "^TNX",       # 10Y Treasury Yield
     "^IRX",       # 13-week T-bill rate
     "GLD",        # SPDR Gold Shares ETF (volume proxy)
@@ -136,20 +134,6 @@ FRED_MONTHLY_SERIES = {
 }
 
 # ─────────────────────────────────────────────
-# 7. EIA SERIES IDs  (fallback → yfinance nếu lỗi)
-# ─────────────────────────────────────────────
-EIA_BASE_URL = "https://api.eia.gov/v2/petroleum/pri/spt/data/"
-
-EIA_SERIES = {
-    "RWTC":  "WTI_Oil_Price",    # WTI Crude Oil Spot Price (Daily)
-    "RBRTE": "Brent_Oil_Price",  # Brent Crude Oil Spot Price (Daily)
-}
-
-# Yfinance symbols dùng làm fallback khi EIA lỗi
-EIA_YFINANCE_FALLBACK = {
-    "RWTC":  "CL=F",   # WTI futures
-    "RBRTE": "BZ=F",   # Brent futures
-}
 
 # CFTC Disaggregated Futures-Only annual archives. The report describes
 # Tuesday positions and is normally released Friday; available_date therefore
@@ -281,62 +265,3 @@ TABULAR_FORECAST_BASE_FEATURES = (
 
 
 # ─────────────────────────────────────────────
-# 8. DATABASE CONFIG
-# ─────────────────────────────────────────────
-import os
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class DatabaseConfig:
-    """Typed database configuration loaded from environment variables.
-
-    All database-related ``os.getenv()`` calls are centralised here
-    so that no other module needs to read raw environment variables.
-
-    Args:
-        host: PostgreSQL host address.
-        port: PostgreSQL port number.
-        user: Database user name.
-        password: Database password.
-        dbname: Database name.
-    """
-
-    host: str = "127.0.0.1"
-    port: int = 5432
-    user: str = "postgres"
-    password: str = ""
-    dbname: str = "postgres"
-
-    @classmethod
-    def from_env(cls) -> "DatabaseConfig":
-        """Create a DatabaseConfig by reading DB_* environment variables.
-
-        Returns:
-            DatabaseConfig populated from the environment.
-        """
-        return cls(
-            host=os.getenv("DB_HOST", os.getenv("PG_HOST", "127.0.0.1")),
-            port=int(os.getenv("DB_PORT", os.getenv("PG_PORT", "5432"))),
-            user=os.getenv(
-                "DB_USER",
-                os.getenv("PG_USER", os.getenv("PG_USERNAME", "postgres")),
-            ),
-            password=os.getenv("DB_PASSWORD", os.getenv("PG_PASSWORD", "")),
-            dbname=os.getenv("DB_NAME", os.getenv("PG_DB", "postgres")),
-        )
-
-    @property
-    def sqlalchemy_url(self) -> str:
-        """Return a ``postgresql+psycopg2://`` connection URL."""
-        return f"postgresql+psycopg2://{self.user}:{self.password}@{self.host}:{self.port}/{self.dbname}"
-
-    def to_psycopg2_params(self) -> dict:
-        """Return a dict suitable for ``psycopg2.connect(**params)``."""
-        return {
-            "host": self.host,
-            "port": self.port,
-            "user": self.user,
-            "password": self.password,
-            "dbname": self.dbname,
-        }

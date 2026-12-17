@@ -11,6 +11,8 @@ from pandas.tseries.offsets import CustomBusinessDay
 
 from config.settings import OPEN_FORECAST_HORIZON
 
+SESSION_DAY = CustomBusinessDay(calendar=USFederalHolidayCalendar())
+
 
 def next_estimated_session_dates(
     as_of_date: date | pd.Timestamp,
@@ -18,11 +20,10 @@ def next_estimated_session_dates(
 ) -> pd.DatetimeIndex:
     """Estimate future sessions using the US federal business calendar."""
 
-    business_day = CustomBusinessDay(calendar=USFederalHolidayCalendar())
     return pd.date_range(
-        start=pd.Timestamp(as_of_date) + business_day,
+        start=pd.Timestamp(as_of_date) + SESSION_DAY,
         periods=periods,
-        freq=business_day,
+        freq=SESSION_DAY,
     )
 
 

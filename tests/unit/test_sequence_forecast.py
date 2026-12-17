@@ -21,3 +21,13 @@ def test_sparse_exogenous_feature_does_not_truncate_full_history():
     assert len(sequence) == rows
     assert "gold_close" in used
     assert "dxy_close" in excluded
+
+
+def test_feature_selection_excludes_reserved_windows():
+    frame = pd.DataFrame({
+        "gold_open": np.arange(400) + 1000,
+        "gold_close": np.arange(400) + 1001,
+        "dxy_close": [np.nan] * 75 + [95.0] * 325,
+    })
+    _, _, used, _ = _prepare_sequence_data(frame, reserved_rows=70)
+    assert "dxy_close" not in used

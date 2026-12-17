@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
-from pathlib import Path
 import sys
 import time
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
 
 import joblib
 import numpy as np
@@ -21,7 +22,6 @@ from config.settings import (
     DEEP_FORECAST_DEFAULT_MAX_STEPS,
     DEEP_FORECAST_DEFAULT_WINDOWS,
     DEEP_FORECAST_MODELS,
-    DEEP_FORECAST_VALIDATION_SIZE,
     OPEN_FORECAST_HORIZON,
     OPEN_FORECAST_MODEL_CONFIG,
     OPEN_FORECAST_RANDOM_SEED,
@@ -30,18 +30,10 @@ from config.settings import (
     TABULAR_FORECAST_TRAINING_WINDOW,
 )
 from src.experiments.tracking import (
-    complete_run,
     create_run_paths,
     dataframe_hash,
-    fail_run,
     generate_run_id,
     library_versions,
-    save_candidates,
-    save_metrics,
-    save_predictions,
-    save_resources,
-    save_stages,
-    start_run,
     write_json,
 )
 from src.modeling.forecast_explanations import add_forecast_context
@@ -49,17 +41,11 @@ from src.modeling.open_forecast import (
     build_sequence_forecast_frame,
     next_estimated_session_dates,
 )
-from src.modeling.sequence_forecast import benchmark_sequence_models
+from src.modeling.sequence_forecast import _metric_rows, benchmark_sequence_models
 from src.modeling.tabular_forecast import (
     DirectForecastEnsemble,
-    DirectForecastModel,
     benchmark_tabular_models,
     predict_direct_model,
-)
-from src.pipelines.eda_data import load_master_features
-from src.pipelines.ingestion import (
-    prepare_database_schema,
-    run_ingestion_pipeline,
 )
 from src.utils.logging_config import (
     clear_log_context,
@@ -92,6 +78,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEEP_FORECAST_DEFAULT_MAX_STEPS,
     )
     parser.add_argument("--log-level", default=None)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--daily-snapshot", action="store_true")
+    source.add_argument("--replay", type=Path, help="Directory containing raw Parquet inputs")
     return parser
 
 
@@ -352,6 +341,8 @@ def _verify_models(
 
 def main() -> None:
     args = build_parser().parse_args()
+    if args.windows < 1 or args.max_steps < 1:
+        raise ValueError("windows and max-steps must be positive")
     run_id = generate_run_id()
     paths = create_run_paths(run_id)
     setup_logging(
@@ -361,12 +352,12 @@ def main() -> None:
         run_id=run_id,
         command="open_forecast_10d",
     )
-    started_at = datetime.now(timezone.utc)
+    started_at = datetime.now(UTC)
     started_clock = time.perf_counter()
     stages: list[dict[str, object]] = []
     monitor = ResourceMonitor()
     monitor.start()
-    db_started = False
+
     versions = library_versions()
     run_config = {
         "target_columns": list(OPEN_TARGET_COLUMNS),
@@ -377,10 +368,11 @@ def main() -> None:
         "prediction_cutoff": "after completed gold session",
         "artifact_language": "English",
         "data_refresh": {
-            "mode": "truncate_raw_staging_features_then_reingest",
+            "mode": "replay" if args.replay else "daily_parquet_snapshot",
+            "source_run": args.replay.name if args.replay else None,
             "start": DATA_START_DATE,
-            "end": "latest_completed_session",
-            "forecasting_schema_preserved": True,
+            "end": "snapshot_end" if args.replay else "latest_completed_session",
+            "storage": "parquet_and_run_artifacts",
         },
         "benchmark": {
             "sequence_models": list(DEEP_FORECAST_MODELS),
@@ -404,39 +396,9 @@ def main() -> None:
     )
 
     try:
-        with StageTimer("prepare_database_schema", stages):
-            prepare_database_schema()
-        start_run(
-            {
-                "run_id": run_id,
-                "experiment_name": (
-                    f"gold_open_hybrid_10_session_{started_at:%Y%m%d}"
-                ),
-                "run_type": "train_evaluate_predict",
-                "started_at": started_at,
-                "target_name": "gold_open",
-                "horizon_sessions": OPEN_FORECAST_HORIZON,
-                "random_seed": OPEN_FORECAST_RANDOM_SEED,
-                "artifact_dir": str(paths.directory),
-                "log_path": str(paths.human_log),
-                "json_log_path": str(paths.json_log),
-                "config": run_config,
-                "library_versions": versions,
-            }
-        )
-        db_started = True
-
-        with StageTimer("full_refresh_ingestion", stages):
-            run_ingestion_pipeline(
-                start=DATA_START_DATE,
-                end=None,
-                prepare_schema=False,
-                full_refresh=True,
-                validate=True,
-            )
-
-        with StageTimer("load_training_data", stages):
-            frame = load_master_features()
+        with StageTimer("spark_ingest_and_features", stages):
+            from src.pipelines.daily_snapshot import snapshot_training_frame
+            frame = snapshot_training_frame(run_id, args.replay)
             data_hash = dataframe_hash(frame)
             as_of_date = frame.index.max().date()
             logger.info(
@@ -452,14 +414,14 @@ def main() -> None:
 
         with StageTimer("train_sequence_models", stages):
             sequence_result = benchmark_sequence_models(
-                n_windows=args.windows,
+                n_windows=args.windows + 1,
                 max_steps=args.max_steps,
                 master_features=frame,
             )
 
         with StageTimer("train_tabular_models", stages):
             tabular_result = benchmark_tabular_models(
-                n_windows=args.windows,
+                n_windows=args.windows + 1,
                 master_features=frame,
             )
 
@@ -469,6 +431,16 @@ def main() -> None:
                 tabular_result,
                 as_of_date,
             )
+            last = rolling_predictions.cutoff_date.max()
+            validation = rolling_predictions[rolling_predictions.cutoff_date < last]
+            holdout = rolling_predictions[rolling_predictions.cutoff_date == last]
+            def validation_result(result):
+                return replace(result, metrics=pd.DataFrame([
+                    row for name in result.metrics.model.unique()
+                    for row in _metric_rows(validation, name)
+                ]))
+            sequence_result = validation_result(sequence_result)
+            tabular_result = validation_result(tabular_result)
             leaderboard, metrics, selected_name = (
                 _candidate_and_metric_frames(
                     sequence_result,
@@ -480,6 +452,9 @@ def main() -> None:
             )
 
         with StageTimer("persist_artifacts", stages):
+            holdout.to_csv(paths.directory / "test_predictions.csv", index=False)
+            pd.DataFrame(_metric_rows(holdout, selected_name)).to_csv(
+                paths.directory / "test_metrics.csv", index=False)
             _persist_models(sequence_result, tabular_result, paths)
             leaderboard.to_csv(paths.leaderboard, index=False)
             metrics.to_csv(paths.metrics, index=False)
@@ -525,20 +500,6 @@ def main() -> None:
                     "sequence_end_date": sequence_result.sequence_end_date,
                 },
             )
-            latest_model_dir = PROJECT_ROOT / "models" / "open_forecast"
-            latest_model_dir.mkdir(parents=True, exist_ok=True)
-            write_json(
-                latest_model_dir / "latest.json",
-                {
-                    "run_id": run_id,
-                    "selected_model": selected_name,
-                    "artifact_path": str(
-                        paths.model_directory / selected_name
-                    ),
-                    "as_of_date": as_of_date,
-                },
-            )
-
         with StageTimer("verify_model_artifacts", stages):
             _verify_models(
                 sequence_result,
@@ -556,6 +517,9 @@ def main() -> None:
                 as_of_date=as_of_date,
             )
             predictions = add_forecast_context(predictions, frame)
+            from src.modeling.business_shap import explain_forecast
+            explain_forecast(selected_name, frame, sequence_result, tabular_result,
+                             predictions, paths.directory)
             predictions.to_csv(paths.predictions, index=False)
             logger.info(
                 "Open forecast generated",
@@ -565,26 +529,6 @@ def main() -> None:
                     "as_of_date": str(as_of_date),
                     "selected_model": selected_name,
                 },
-            )
-
-        database_started = time.perf_counter()
-        try:
-            save_candidates(run_id, leaderboard)
-            save_metrics(run_id, metrics)
-            save_predictions(run_id, predictions)
-            database_status = "completed"
-        except Exception:
-            database_status = "failed"
-            raise
-        finally:
-            stages.append(
-                {
-                    "stage_name": "persist_database_results",
-                    "duration_seconds": time.perf_counter()
-                    - database_started,
-                    "status": database_status,
-                    "details": {},
-                }
             )
 
         resource_summary = monitor.stop()
@@ -602,10 +546,9 @@ def main() -> None:
         resource_payload["prediction_rows_per_second"] = (
             len(predictions) / float(generate_stage["duration_seconds"])
         )
-        save_resources(run_id, resource_payload)
-        save_stages(run_id, pd.DataFrame(stages))
 
-        completed_at = datetime.now(timezone.utc)
+
+        completed_at = datetime.now(UTC)
         duration_seconds = time.perf_counter() - started_clock
         selected_is_sequence = selected_name in DEEP_FORECAST_MODELS
         selected_uses_exogenous = selected_name in {"TiDE", "NHITS"}
@@ -624,7 +567,7 @@ def main() -> None:
             if selected_is_sequence
             else tabular_result.training_rows
         )
-        test_rows = args.windows * OPEN_FORECAST_HORIZON
+        test_rows = len(holdout)
         completion_record = {
             "completed_at": completed_at,
             "as_of_date": as_of_date,
@@ -633,7 +576,7 @@ def main() -> None:
             "data_hash": data_hash,
             "feature_count": feature_count,
             "train_rows": train_rows,
-            "validation_rows": DEEP_FORECAST_VALIDATION_SIZE,
+            "validation_rows": len(validation),
             "test_rows": test_rows,
             "duration_seconds": duration_seconds,
             "peak_rss_mb": resource_summary.peak_rss_mb,
@@ -642,7 +585,7 @@ def main() -> None:
             "read_bytes": resource_summary.read_bytes,
             "write_bytes": resource_summary.write_bytes,
         }
-        complete_run(run_id, completion_record)
+
 
         pd.DataFrame(
             [
@@ -672,6 +615,21 @@ def main() -> None:
             },
         )
 
+        latest_model_dir = PROJECT_ROOT / "models" / "open_forecast"
+        latest_model_dir.mkdir(parents=True, exist_ok=True)
+        write_json(
+            latest_model_dir / f"{run_id}.tmp",
+            {
+                "run_id": run_id,
+                "selected_model": selected_name,
+                "artifact_path": str(
+                    paths.model_directory / selected_name
+                ),
+                "as_of_date": as_of_date,
+            },
+        )
+        (latest_model_dir / f"{run_id}.tmp").replace(latest_model_dir / "latest.json")
+
         logger.info(
             "Open forecast run completed",
             extra={
@@ -686,29 +644,21 @@ def main() -> None:
         print(f"Artifacts: {paths.directory}")
         print(predictions.to_string(index=False))
     except Exception as error:
-        try:
-            resource_summary = monitor.stop()
-        except Exception:
-            resource_summary = None
+        resource_summary = monitor.stop()
         write_json(
             paths.metadata,
             {
                 "run_id": run_id,
                 "status": "failed",
                 "started_at": started_at,
-                "failed_at": datetime.now(timezone.utc),
+                "failed_at": datetime.now(UTC),
                 "error_type": type(error).__name__,
                 "error_message": str(error),
                 "config": run_config,
-                "resource_summary": (
-                    resource_summary.to_dict()
-                    if resource_summary is not None
-                    else {}
-                ),
+                "resource_summary": resource_summary.to_dict(),
             },
         )
-        if db_started:
-            fail_run(run_id, error)
+
         logger.exception(
             "Open forecast run failed",
             extra={"stage": "run", "error_type": type(error).__name__},
