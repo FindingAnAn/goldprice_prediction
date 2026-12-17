@@ -35,20 +35,6 @@ DATA_END_DATE   = None           # None = đến ngày hôm nay
 
 OPEN_FORECAST_HORIZON = 10
 OPEN_FORECAST_RANDOM_SEED = 42
-OPEN_FORECAST_MODEL_CONFIG = {
-    "benchmark_family": "hybrid_sequence_and_direct_tabular",
-    "mandatory_models": (
-        "TiDE",
-        "PatchTST",
-        "NHITS",
-        "DLinear",
-        "NLinear",
-        "RidgeDirect",
-        "XGBoostDirect",
-        "LightGBMDirect",
-        "RidgeXGBoostBlend",
-    ),
-}
 OPEN_FORECAST_FLAT_THRESHOLD_PCT = 0.05
 OPEN_TARGET_COLUMNS = tuple(
     f"next_{horizon}_day_open"
@@ -145,16 +131,7 @@ CFTC_CURRENT_URL = "https://www.cftc.gov/dea/newcot/f_disagg.txt"
 CFTC_GOLD_CONTRACT_CODE = "088691"
 CFTC_FIRST_DISAGGREGATED_YEAR = 2010
 
-# Sequence benchmark: nonlinear deep models plus intentionally simple linear
-# challengers. DLinear/NLinear are important controls because simple linear
-# architectures can outperform transformers on small or shifting datasets.
-DEEP_FORECAST_MODELS = (
-    "TiDE",
-    "PatchTST",
-    "NHITS",
-    "DLinear",
-    "NLinear",
-)
+DEEP_FORECAST_MODELS = ("NLinear", "PatchTST")
 DEEP_FORECAST_HORIZONS = (1, 3, 5, 7, 10)
 DEEP_FORECAST_INPUT_SIZE = 252
 DEEP_FORECAST_VALIDATION_SIZE = 63
@@ -185,9 +162,23 @@ TABULAR_FORECAST_MODELS = (
     "RidgeDirect",
     "XGBoostDirect",
     "LightGBMDirect",
+    "SVRDirect",
+    "RandomForestDirect",
+    "ElasticNetDirect",
+    "CatBoostDirect",
 )
 TABULAR_FORECAST_ENSEMBLES = {
     "RidgeXGBoostBlend": ("RidgeDirect", "XGBoostDirect"),
+}
+# Ridge is fitted only as a component of the retained blend.
+FORECAST_CANDIDATES = (
+    *DEEP_FORECAST_MODELS,
+    *(name for name in TABULAR_FORECAST_MODELS if name != "RidgeDirect"),
+    *TABULAR_FORECAST_ENSEMBLES,
+)
+OPEN_FORECAST_MODEL_CONFIG = {
+    "benchmark_family": "hybrid_sequence_and_direct_tabular",
+    "mandatory_models": FORECAST_CANDIDATES,
 }
 TABULAR_FORECAST_TRAINING_WINDOW = 1260  # approximately five trading years
 TABULAR_FORECAST_WINDOWS = (5, 10, 21, 63, 126, 252)
@@ -232,6 +223,8 @@ TABULAR_FORECAST_BASE_FEATURES = (
     "high_yield_spread_change_5d",
     "cftc_mm_net_pct_oi",
     "cftc_mm_net_change_pct_oi",
+    "cftc_open_interest",
+    "cftc_mm_spread_pct_oi",
     "cftc_producer_net_pct_oi",
     "cftc_swap_net_pct_oi",
     "cftc_mm_net_zscore_52w",

@@ -7,12 +7,15 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+from catboost import CatBoostRegressor
 from sklearn.compose import TransformedTargetRegressor
+from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import ElasticNet, Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import RobustScaler
+from sklearn.svm import SVR
 
 from config.settings import (
     DEEP_FORECAST_HORIZONS,
@@ -25,6 +28,8 @@ from config.settings import (
     TABULAR_FORECAST_TRAINING_WINDOW,
     TABULAR_FORECAST_WINDOWS,
 )
+from src.modeling.feature_selection import select_features
+from src.modeling.market_features import build_market_features
 from src.modeling.open_forecast import SESSION_DAY, next_estimated_session_dates
 
 
@@ -58,6 +63,7 @@ class TabularBenchmarkResult:
     training_seconds: dict[str, float]
     feature_columns: tuple[str, ...]
     feature_importance: pd.DataFrame
+    selection_reports: dict[str, pd.DataFrame]
     training_rows: int
     training_start_date: pd.Timestamp
     training_end_date: pd.Timestamp
@@ -131,7 +137,10 @@ def build_tabular_feature_frame(master_features: pd.DataFrame) -> pd.DataFrame:
     # Forward-fill only: every retained value was observed on or before the
     # prediction cutoff. No backward fill or future target is allowed.
     output = pd.DataFrame(feature_values, index=master.index)
-    return output.ffill().replace([np.inf, -np.inf], np.nan)
+    output = output.ffill().replace([np.inf, -np.inf], np.nan)
+    extra = build_market_features(master)
+    # Keep supplied historical features when loading a previous model snapshot.
+    return output.join(extra.drop(columns=output.columns.intersection(extra.columns)))
 
 
 def _future_calendar_frame(
@@ -165,7 +174,33 @@ def _future_calendar_frame(
 
 
 def _build_estimator(model_name: str) -> object:
-    if model_name == "RidgeDirect":
+    if model_name == "CatBoostDirect":
+        return CatBoostRegressor(
+            iterations=180,
+            depth=4,
+            learning_rate=0.04,
+            l2_leaf_reg=10,
+            loss_function="RMSE",
+            has_time=True,
+            random_seed=OPEN_FORECAST_RANDOM_SEED,
+            thread_count=2,
+            allow_writing_files=False,
+            verbose=False,
+        )
+
+    if model_name == "RandomForestDirect":
+        return RandomForestRegressor(
+            n_estimators=100, min_samples_leaf=12, max_features=0.3,
+            random_state=OPEN_FORECAST_RANDOM_SEED, n_jobs=4,
+        )
+
+    if model_name in {"RidgeDirect", "SVRDirect", "ElasticNetDirect"}:
+        if model_name == "SVRDirect":
+            model = SVR(kernel="rbf", C=1.0, epsilon=0.1)
+        elif model_name == "ElasticNetDirect":
+            model = ElasticNet(alpha=0.05, l1_ratio=0.5, max_iter=5000)
+        else:
+            model = Ridge(alpha=20.0)
         regressor = Pipeline(
             steps=[
                 (
@@ -177,7 +212,7 @@ def _build_estimator(model_name: str) -> object:
                     ),
                 ),
                 ("scaler", RobustScaler()),
-                ("model", Ridge(alpha=20.0)),
+                ("model", model),
             ]
         )
         return TransformedTargetRegressor(
@@ -349,12 +384,14 @@ def benchmark_tabular_models(
             open_price.shift(-horizon) / close
         )
 
-    feature_columns = tuple(horizon_features[1].columns)
     total_rows = len(base_features)
     cutoffs = [
         total_rows - (n_windows - window_index) * maximum_horizon - 1
         for window_index in range(n_windows)
     ]
+    feature_columns, selection_reports = select_features(
+        horizon_features, horizon_targets, cutoffs[0]
+    )
     metric_rows: list[dict[str, float | int | str]] = []
     rolling_frames: list[pd.DataFrame] = []
     future_frames: list[pd.DataFrame] = []
@@ -411,7 +448,8 @@ def benchmark_tabular_models(
 
         rolling = pd.DataFrame(rolling_rows)
         rolling_frames.append(rolling)
-        metric_rows.extend(_metric_rows(rolling, model_name))
+        if model_name != "RidgeDirect":
+            metric_rows.extend(_metric_rows(rolling, model_name))
 
         production_estimators: dict[int, object] = {}
         future_rows: list[dict[str, float | int | str]] = []
@@ -526,6 +564,8 @@ def benchmark_tabular_models(
             sum(training_seconds[component] for component in component_models)
         )
 
+    rolling_frames = [frame for frame in rolling_frames if "RidgeDirect" not in frame]
+    future_frames = [frame for frame in future_frames if "RidgeDirect" not in frame]
     rolling_predictions = rolling_frames[0]
     for frame in rolling_frames[1:]:
         rolling_predictions = rolling_predictions.merge(
@@ -560,6 +600,7 @@ def benchmark_tabular_models(
         training_seconds=training_seconds,
         feature_columns=feature_columns,
         feature_importance=pd.DataFrame(importance_rows),
+        selection_reports=selection_reports,
         training_rows=min(
             TABULAR_FORECAST_TRAINING_WINDOW,
             total_rows - OPEN_FORECAST_HORIZON,

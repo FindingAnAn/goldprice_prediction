@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from config.settings import DEEP_FORECAST_INPUT_SIZE
+from src.modeling.feature_shap import explain_features
 from src.modeling.sequence_forecast import _prepare_sequence_data
 from src.modeling.tabular_forecast import (
     DirectForecastEnsemble,
@@ -34,7 +35,8 @@ def explain_forecast(name, frame, sequence, tabular, predictions, directory):
             else {name: 1.0}
         )
         features = build_tabular_feature_frame(frame).loc[frame.gold_open.notna()].tail(2)
-        columns = features.columns
+        columns = features.columns.intersection(tabular.feature_columns)
+        features = features.loc[:, columns]
 
         def evaluate(mask):
             row = features.iloc[[-1]].copy()
@@ -42,7 +44,7 @@ def explain_forecast(name, frame, sequence, tabular, predictions, directory):
             prices = []
             for h, date in enumerate(predictions.forecast_date, 1):
                 calendar = _future_calendar_frame(row.index, h, pd.Timestamp(date))
-                x = pd.concat([row, calendar], axis=1)
+                x = pd.concat([row, calendar], axis=1).loc[:, tabular.feature_columns]
                 prices.append(
                     sum(
                         weight
@@ -79,11 +81,4 @@ def explain_forecast(name, frame, sequence, tabular, predictions, directory):
     contributions.assign(reference_prediction=result.base_values[0]).to_csv(
         directory / "group_shap.csv"
     )
-    for i, contributions_row in enumerate(values.T):
-        for rank, idx in enumerate(np.argsort(-abs(contributions_row))[:3], 1):
-            predictions.loc[predictions.index[i], f"top_reason_{rank}"] = (
-                f"{labels[idx]}: {contributions_row[idx]:+.2f} USD/oz versus prior-session inputs."
-            )
-        for rank in range(len(labels) + 1, 4):
-            predictions.loc[predictions.index[i], f"top_reason_{rank}"] = None
-    predictions["explanation_method"] = "exact_group_shap_prior_session"
+    explain_features(name, frame, sequence, tabular, predictions, directory)

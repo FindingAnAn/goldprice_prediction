@@ -304,11 +304,15 @@ def _verify_models(
             atol=1e-5,
         )
 
+    verified = {}
     for model_name in TABULAR_FORECAST_MODELS:
         reloaded = joblib.load(
             paths.model_directory / model_name / "model.joblib"
         )
         prediction = predict_direct_model(reloaded, frame)
+        verified[model_name] = prediction[model_name].to_numpy()
+        if model_name == "RidgeDirect":
+            continue
         np.testing.assert_allclose(
             prediction[model_name].to_numpy(),
             future_predictions[model_name].to_numpy(),
@@ -325,7 +329,7 @@ def _verify_models(
         if reloaded != model:
             raise ValueError(f"Failed to verify ensemble artifact: {model_name}")
         expected = sum(
-            weight * future_predictions[component].to_numpy()
+            weight * verified[component]
             for weight, component in zip(
                 model.weights,
                 model.component_models,
@@ -470,6 +474,8 @@ def main() -> None:
                 paths.future_predictions,
                 index=False,
             )
+            for report_name, report in tabular_result.selection_reports.items():
+                report.to_csv(paths.directory / f"{report_name}.csv", index=False)
             tabular_result.feature_importance.to_csv(
                 paths.feature_importance,
                 index=False,

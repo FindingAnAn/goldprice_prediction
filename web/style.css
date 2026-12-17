@@ -64,3 +64,29 @@ footer { padding:28px 0 }
  .plot { height:230px }
  th,td { padding:14px }
 }
+#reasons { margin-bottom:32px; scroll-margin-top:16px }
+.reason-head,.driver-head,.readings { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap }
+.reason-head h2 { margin:0 }
+#session { background:white; border:1px solid #cad5e1; color:#182334; border-radius:8px; padding:10px; font:inherit; cursor:pointer }
+#reason-title { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin:20px 0 10px }
+#reason-title b { font-size:26px }
+#reason-title span:last-child, .readings,code { color:#5a697e; font-size:13px }
+.driver { padding:14px 0 16px; border-top:1px solid #e5eaf0 }
+.driver-head b:last-child { font-size:17px }
+.driver code { display:block; margin-top:4px; overflow-wrap:anywhere }
+.track { background:#edf1f6; border-radius:4px; margin:10px 0; overflow:hidden }
+.track div { height:5px; background:currentColor }
+.readings b { margin-left:4px; color:#182334 }
+#reasons h3 { margin-top:24px; font-size:18px }
+#reasons summary { cursor:pointer; color:#315b94; font-size:14px; margin-bottom:10px }
+#distribution { display:grid; grid-template-columns:repeat(auto-fit,minmax(100px,1fr)); gap:12px; padding:16px; background:#f4f7fb; border-radius:12px }
+#test-detail { margin:14px 0 0 }
+#dubao tr.chosen {background:#fff5d9}
+#dubao td button { padding:0; background:none; color:#265794; text-decoration:underline; text-underline-offset:3px }
+@media(max-width:620px) {
+ .readings { display:grid; grid-template-columns:1fr 1fr }
+ .readings b { display:block; margin:4px 0 0 }
+ .reason-head h2 {font-size:21px}
+ .driver-head {gap:6px}
+ #session {width:100%}
+}

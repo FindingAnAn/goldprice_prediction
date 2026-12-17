@@ -9,7 +9,7 @@ from airflow.operators.bash import BashOperator
 with DAG(
     "gold_open_daily",
     start_date=pendulum.datetime(2026, 11, 5, tz="Asia/Ho_Chi_Minh"),
-    schedule="0 8 * * *",
+    schedule="30 8 * * *",
     catchup=False,
     max_active_runs=1,
     tags=["gold", "forecasting"],

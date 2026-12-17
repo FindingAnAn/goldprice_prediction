@@ -30,6 +30,19 @@ MACRO = {
     "USEPUINDXD": "economic_policy_uncertainty",
     "DGS10": "us_10y_yield",
 }
+COT_POSITIONS = {
+    "mm": "managed_money",
+    "producer": "producer",
+    "swap": "swap",
+}
+COT_COLUMNS = (
+    *[f"cftc_{group}_net_pct_oi" for group in COT_POSITIONS],
+    "cftc_open_interest",
+    "cftc_mm_spread_pct_oi",
+    "cftc_mm_net_change_pct_oi",
+    "cftc_mm_net_zscore_52w",
+    "__release_date",
+)
 GOLD_FIELDS = ("open", "high", "low", "close", "volume")
 
 
@@ -103,15 +116,45 @@ def build_sessions(spark: SparkSession, stage: Path) -> pd.DataFrame:
         .where(f"available_date >= DATE '{DATA_START_DATE}'")
         .select(
             F.expr("available_date").alias("date"),
-            "managed_money_long",
-            "managed_money_short",
             "open_interest",
+            "managed_money_spread",
+            *[
+                f"{prefix}_{side}"
+                for prefix in COT_POSITIONS.values()
+                for side in ("long", "short")
+            ],
+        )
+        .select(
+            "date",
+            F.expr("date").alias("__release_date"),
+            F.expr("open_interest").alias("cftc_open_interest"),
+            F.expr("try_divide(100D * managed_money_spread, open_interest)").alias(
+                "cftc_mm_spread_pct_oi"
+            ),
+            *[
+                F.expr(f"try_divide(100D * ({prefix}_long - {prefix}_short), open_interest)").alias(
+                    f"cftc_{group}_net_pct_oi"
+                )
+                for group, prefix in COT_POSITIONS.items()
+            ],
+        )
+        # Compute change and z-score on reports before expanding to daily sessions.
+        .withColumn(
+            "cftc_mm_net_change_pct_oi",
+            F.expr("cftc_mm_net_pct_oi - lag(cftc_mm_net_pct_oi) OVER (ORDER BY date)"),
         )
         .withColumn(
-            "cftc_mm_net_pct_oi",
-            F.expr("try_divide(100D * (managed_money_long - managed_money_short), open_interest)"),
+            "cftc_mm_net_zscore_52w",
+            F.expr("""
+            CASE WHEN count(cftc_mm_net_pct_oi) OVER (
+                ORDER BY date ROWS BETWEEN 51 PRECEDING AND CURRENT ROW) = 52
+            THEN try_divide(
+                cftc_mm_net_pct_oi - avg(cftc_mm_net_pct_oi) OVER (
+                    ORDER BY date ROWS BETWEEN 51 PRECEDING AND CURRENT ROW),
+                stddev_samp(cftc_mm_net_pct_oi) OVER (
+                    ORDER BY date ROWS BETWEEN 51 PRECEDING AND CURRENT ROW)) END
+        """),
         )
-        .select("date", "cftc_mm_net_pct_oi")
     )
     # Weekend releases must reach the next session before non-trading days are dropped.
     history = W.orderBy("date").rowsBetween(W.unboundedPreceding, W.currentRow)
@@ -124,10 +167,12 @@ def build_sessions(spark: SparkSession, stage: Path) -> pd.DataFrame:
             *PEERS.values(),
             *[
                 F.last(name, ignorenulls=True).over(history).alias(name)
-                for name in (*MACRO.values(), "cftc_mm_net_pct_oi")
+                for name in (*MACRO.values(), *COT_COLUMNS)
             ],
         )
         .where("gold_open IS NOT NULL")
+        .withColumn("cftc_positioning_age_days", F.expr("datediff(date, __release_date)"))
+        .drop("__release_date")
         .withColumn("gold_silver_ratio", F.expr("try_divide(gold_close, silver_close)"))
         .orderBy("date")
     )

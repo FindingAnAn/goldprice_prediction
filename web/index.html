@@ -28,9 +28,34 @@
 <div class="line"></div><hr>
 <div id="quality"></div><a href="#dubao">Xem cả 10 phiên <span>↓</span></a>
 </aside></section>
-<section id="dubao"><h2>Dự báo 10 phiên tiếp theo</h2>
+<section id="dubao">
+<article id="reasons" hidden>
+<div class="reason-head"><h2>Vì sao mô hình dự báo mức giá này?</h2>
+<select id="session" aria-label="Phiên dự báo cần giải thích"></select></div>
+<div id="reason-title" aria-live="polite"></div>
+<p id="attribution"></p>
+<h3>3 biến tác động mạnh nhất</h3>
+<div id="drivers"></div>
+<p id="formula"></p>
+<details><summary>Cách đọc SHAP và mốc so sánh</summary>
+<p>Mỗi giá trị SHAP ước tính số USD/oz mà một biến làm tăng hoặc giảm dự báo so với mốc tham chiếu. Mốc này là dự báo khi thay từng đầu vào bằng trung vị của 21 phiên trước. Với hồi quy lợi suất, giá đóng cửa dùng để quy đổi sang USD/oz được giữ cố định. Biến có tác động nhỏ hoặc bằng 0 có thể xuất hiện khi mô hình dùng ít tín hiệu.</p>
+<p>Biến được xếp theo độ lớn tuyệt đối của SHAP tại phiên đang xem. Tác động trong mô hình không chứng minh quan hệ nhân quả trên thị trường.</p></details>
+<h3>Thống kê giá đóng cửa 10 phiên gần nhất</h3>
+<p id="comparison"></p>
+<div id="distribution"></div>
+<p id="test-detail"></p>
+</article>
+<h2>Dự báo 10 phiên theo ngày chốt</h2>
 <p>Ngày giao dịch ước tính. Mức thay đổi tính từ giá đóng cửa của phiên cuối trong dữ liệu.</p>
 <div class="scroll"><table><thead><tr><th>Ngày dự kiến</th><th>Mở cửa (USD/oz)</th><th>Thay đổi</th><th>Cận dưới 80%</th><th>Cận trên 80%</th></tr></thead><tbody></tbody></table></div>
+</section>
+<section id="audit">
+<h2>Tra soát với giá mở cửa thực tế</h2>
+<p id="audit-note"></p>
+<div class="scroll" id="audit-table" hidden><table><thead><tr>
+<th>Mô hình</th><th>Số dự báo</th><th>MAE</th><th>RMSE</th><th>Đúng hướng</th><th>MAE giữ giá</th>
+</tr></thead><tbody></tbody></table></div>
+<p id="verdict"></p>
 </section>
 <footer>Nguồn giá GC=F · Yahoo Finance &nbsp; / &nbsp; Mô phỏng theo dữ liệu cuối phiên. Khoảng dự báo dựa trên sai số lịch sử của mô hình.</footer>
 </main></body></html>
