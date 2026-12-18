@@ -46,12 +46,12 @@ def test_selection_freezes_before_unavailable_labels(monkeypatch):
     monkeypatch.setattr(feature_selection, "TABULAR_FORECAST_TRAINING_WINDOW", 240)
     dates = pd.bdate_range("2023-01-02", periods=300)
     signal = pd.Series(np.sin(np.arange(len(dates)) / 5), index=dates)
-    frames = {h: pd.DataFrame({"gold_signal": signal, "forecast_horizon": h}) for h in range(1, 11)}
+    frames = {h: pd.DataFrame({"gold_signal": signal, "forecast_horizon": h}) for h in range(1, 12)}
     targets = {h: signal * h for h in frames}
-    # At origin 249 the latest common feature row for h=1..10 is 239.
+    # At origin 250 the latest common feature row for h=1..11 is 239.
     for target in targets.values():
         target.iloc[240:] = np.nan
-    selected, reports = feature_selection.select_features(frames, targets, 249)
+    selected, reports = feature_selection.select_features(frames, targets, 250)
     assert selected == ("gold_signal",)
     assert reports["selection_1_stat_filter"].last_training_origin.eq(dates[239]).all()
     assert reports["selection_3_combined"].selected.all()

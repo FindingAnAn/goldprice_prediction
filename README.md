@@ -2,6 +2,8 @@
 
 Dự án lấy giá cuối phiên từ Yahoo Finance, ghép dữ liệu FRED và CFTC bằng PySpark rồi so sánh 9 mô hình để dự báo 10 phiên tiếp theo. Đơn vị USD/oz.
 
+Mỗi lần chạy tính 11 bước. Website lấy 10 phiên đầu chưa mở khi hoàn tất dự báo. Nếu có hơn một phiên đã mở, pipeline dừng xuất bản và báo lỗi. Các lần chạy cũ vẫn được chấm theo số bước đã lưu.
+
 ## Chạy tuần tự trên Windows
 
 Chạy từ thư mục gốc với Python 3.11, Java 17 và `JAVA_HOME` trỏ tới Java. Dùng `.env.example` để xem cấu hình FRED. Nếu chưa có khóa, trình tải dùng endpoint CSV công khai của FRED.

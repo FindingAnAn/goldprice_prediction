@@ -34,15 +34,15 @@ def test_future_session_dates_skip_weekend_and_us_federal_holiday():
 def test_build_sequence_forecast_uses_selected_model_and_residuals():
     future = pd.DataFrame(
         {
-            "step": range(1, 11),
-            "TiDE": np.arange(101.0, 111.0),
+            "step": range(1, 12),
+            "TiDE": np.arange(101.0, 112.0),
         }
     )
     rolling = pd.DataFrame(
         {
-            "step": list(range(1, 11)) * 2,
-            "actual_price": np.arange(100.0, 120.0),
-            "TiDE": np.arange(99.0, 119.0),
+            "step": list(range(1, 12)) * 2,
+            "actual_price": np.arange(100.0, 122.0),
+            "TiDE": np.arange(99.0, 121.0),
         }
     )
 
@@ -53,6 +53,6 @@ def test_build_sequence_forecast_uses_selected_model_and_residuals():
         as_of_date=pd.Timestamp("2026-06-19"),
     )
 
-    assert len(result) == 10
+    assert len(result) == 11
     assert result.iloc[0]["predicted_open"] == 101.0
     assert result.iloc[0]["lower_80"] == 100.0

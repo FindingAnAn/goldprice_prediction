@@ -33,7 +33,7 @@ def build_sequence_forecast_frame(
     rolling_predictions: pd.DataFrame,
     as_of_date: date | pd.Timestamp,
 ) -> pd.DataFrame:
-    """Build the persisted 10-session forecast and empirical intervals."""
+    """Build the persisted multi-step forecast and empirical intervals."""
 
     if selected_model not in future_predictions.columns:
         raise KeyError(f"Missing future predictions for {selected_model}")
