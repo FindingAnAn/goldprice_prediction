@@ -33,19 +33,9 @@ Mở http://127.0.0.1:8501. Dashboard nội bộ chạy riêng bằng `python sc
 
 ### Cập nhật dữ liệu
 
-Sau khi pipeline hoàn tất, kiểm tra ngày chốt, model và dự báo tại localhost. Nếu chỉ thay đổi dữ liệu, chạy từ gốc repo trên nhánh `main` đã đồng bộ với GitHub.
+Lịch 08:30 chạy `scripts/run_daily.ps1`. Sau khi chấm điểm, script kiểm tra ngày dữ liệu và model, chỉ commit `web/data.js` khi thay đổi rồi push lên `main`. Vercel tự deploy. GitHub Pages dùng `index.html` ở gốc để chuyển hướng đến Vercel.
 
-```powershell
-git status -sb
-git diff --stat -- web/data.js
-git add -- web/data.js
-git commit -m "Update gold forecast" -- web/data.js
-git push origin main
-```
-
-Nếu nhánh được bảo vệ, tạo nhánh riêng, push và merge qua pull request. Vercel nhận thay đổi từ GitHub sau khi push hoặc merge. File vừa sinh trên máy chưa được đồng bộ tự động.
-
-Khi chuyển sang Git, cần đổi tác vụ Codex 09:00 đang deploy trực tiếp sang kiểm tra bản deploy Git để tránh ghi đè Production. Windows Task Scheduler 08:30 vẫn chạy pipeline như cũ.
+Giữ nhánh `main` đồng bộ với GitHub và duy trì quyền push của tài khoản chạy lịch. Nếu lỗi xuất bản, xử lý lỗi Git rồi chạy lại `powershell.exe -NoProfile -File scripts/publish_web.ps1`. Lịch 09:00 kiểm tra bản deploy và báo cáo.
 
 ## Kiểm tra và tái lập
 

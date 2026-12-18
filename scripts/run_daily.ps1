@@ -13,4 +13,6 @@ $env:OPENBLAS_NUM_THREADS = "1"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $latest = Get-Content -Raw models/open_forecast/latest.json | ConvertFrom-Json
 & $python scripts/evaluate_parquet.py --run-id $latest.run_id
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+& "$PSScriptRoot/publish_web.ps1"
 exit $LASTEXITCODE
