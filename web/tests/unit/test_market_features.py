@@ -51,7 +51,12 @@ def test_selection_freezes_before_unavailable_labels(monkeypatch):
     # At origin 250 the latest common feature row for h=1..11 is 239.
     for target in targets.values():
         target.iloc[240:] = np.nan
+    targets[1][:] = np.nan
     selected, reports = feature_selection.select_features(frames, targets, 250)
     assert selected == ("gold_signal",)
+    assert reports["selection_3_combined"].positive_folds.iloc[0] >= 2
+    assert reports["selection_1_stat_filter"].decision.tolist() == [
+        "selected", "constant_per_horizon"
+    ]
     assert reports["selection_1_stat_filter"].last_training_origin.eq(dates[239]).all()
     assert reports["selection_3_combined"].selected.all()

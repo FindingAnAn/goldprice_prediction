@@ -199,6 +199,8 @@ TABULAR_FORECAST_BASE_FEATURES = (
     "us_10y_yield",
     "us_2y_yield",
     "us_30y_yield",
+    "gold_implied_vol",
+    "breakeven_10y",
     "breakeven_inflation",
     "yield_curve_slope",
     "real_yield",

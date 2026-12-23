@@ -211,7 +211,7 @@ def benchmark_sequence_models(
     from neuralforecast import NeuralForecast
 
     sequence, neural_frame, used, excluded = _prepare_sequence_data(
-        master_features, reserved_rows=n_windows * max(DEEP_FORECAST_HORIZONS)
+        master_features, fitted_features=()
     )
     rolling_frames: list[pd.DataFrame] = []
     future_frames: list[pd.DataFrame] = []
@@ -220,7 +220,7 @@ def benchmark_sequence_models(
     training_seconds: dict[str, float] = {}
     date_by_ds = pd.Series(sequence.index, index=neural_frame["ds"])
     close_price_by_ds = pd.Series(
-        sequence["gold_close"].to_numpy(dtype=float),
+        master_features.loc[sequence.index, "gold_close"].to_numpy(dtype=float),
         index=neural_frame["ds"],
     )
 

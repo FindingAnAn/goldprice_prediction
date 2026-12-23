@@ -132,4 +132,36 @@ def build_market_features(master: pd.DataFrame) -> pd.DataFrame:
         epu = master.economic_policy_uncertainty
         rolling = epu.rolling(63)
         values["epu_zscore_63d"] = (epu - rolling.mean()) / rolling.std().replace(0, np.nan)
+    if "gold_implied_vol" in master:
+        values.update(build_gold_drivers(master))
     return pd.DataFrame(values, index=dates).replace([np.inf, -np.inf], np.nan)
+
+
+def build_gold_drivers(frame: pd.DataFrame) -> dict[str, pd.Series]:
+    """Measure observable pressure on gold using only trailing sessions."""
+    close = frame.gold_close
+    returns = np.log(close.where(close > 0)).diff()
+    gold = 100 * close.pct_change(5, fill_method=None)
+    vol = frame.gold_implied_vol
+    usd = frame.dxy_close
+    exposure = frame.cftc_mm_net_pct_oi
+    return {
+        "rates_real_change_bp_21d": 100 * frame.real_yield.diff(21),
+        "rates_short_change_bp_5d": 100 * frame.us_2y_yield.diff(5),
+        "rates_curve_change_bp_21d": 100 * (frame.us_10y_yield - frame.us_2y_yield).diff(21),
+        "inflation_breakeven_change_bp_21d": 100 * frame.breakeven_10y.diff(21),
+        "risk_gvz_change_5d": vol.diff(5),
+        "risk_gvz_realized_gap_21d": vol - 100 * np.sqrt(252) * returns.rolling(21).std(),
+        "risk_gvz_vix_spread_daily": vol - frame.vix,
+        "fx_gold_usd_adjusted_pct_5d": 100 * (close * usd).pct_change(5, fill_method=None),
+        "haven_gold_equity_gap_5d": gold - 100 * frame.sp500_close.pct_change(5, fill_method=None),
+        "metals_gold_silver_gap_5d": gold - 100 * frame.silver_close.pct_change(5, fill_method=None),
+        "flows_mm_change_21d": exposure.diff(21),
+        "flows_open_interest_pct_21d": 100 * frame.cftc_open_interest.pct_change(
+            21, fill_method=None
+        ),
+        "flows_signed_volume_5d": (
+            (np.sign(returns) * frame.gold_volume).rolling(5).sum()
+            / frame.gold_volume.rolling(5).sum().replace(0, np.nan)
+        ),
+    }

@@ -25,7 +25,13 @@ PEERS = {
     "CL=F": "wti_oil_price",
     "BZ=F": "brent_oil_price",
 }
+NEW_MACRO = {
+    "GVZCLS": "gold_implied_vol",
+    "DGS2": "us_2y_yield",
+    "T10YIE": "breakeven_10y",
+}
 MACRO = {
+    **NEW_MACRO,
     "DFII10": "real_yield",
     "USEPUINDXD": "economic_policy_uncertainty",
     "DGS10": "us_10y_yield",
@@ -62,11 +68,16 @@ def load_sources(stage: Path, replay: Path | None) -> None:
             data = pd.concat([fetch_fred_series(series) for series in MACRO])
         else:
             data = fetch_cftc_gold_positioning()
+        if name == "fred_daily" and replay is not None:
+            data = data.loc[data.series_id.isin(MACRO)]
         if data.empty or data[key].isna().any().any():
             raise ValueError(f"Missing data or key in {name}")
         if len(key) == 2:
             expected = {"GC=F", *PEERS} if name == "yfinance" else set(MACRO)
             missing = expected.difference(data[key[1]])
+            if replay is not None and name == "fred_daily" and missing == set(NEW_MACRO):
+                # Legacy snapshots predate the additional series. Never mix them with fresh data.
+                missing.clear()
             if missing:
                 raise ValueError(f"{name} missing {sorted(missing)}")
         data = data.drop_duplicates()
@@ -98,11 +109,15 @@ def build_sessions(spark: SparkSession, stage: Path) -> pd.DataFrame:
         .where("gold_open IS NOT NULL")
     )
 
-    # The one-day FRED lag is a release assumption, not historical vintage data.
+    # The one-day lag approximates publication, not historical vintages.
     macro = (
         spark.read.parquet((stage / "fred_daily.parquet").as_posix())
         .where(f"date >= DATE '{DATA_START_DATE}' AND trim(series_id) <> ''")
-        .select(F.expr("date_add(date, 1)").alias("date"), "series_id", "value")
+        .select(
+            F.expr("date_add(date, 1)").alias("date"),
+            "series_id",
+            "value",
+        )
         .groupBy("date")
         .agg(
             *[
@@ -177,6 +192,8 @@ def build_sessions(spark: SparkSession, stage: Path) -> pd.DataFrame:
         .orderBy("date")
     )
     frame = sessions.toPandas()
+    if frame[list(NEW_MACRO.values())].isna().all().all():
+        frame = frame.drop(columns=list(NEW_MACRO.values()))
     if len(frame) < 1500 or frame.date.duplicated().any():
         raise ValueError("Incomplete or duplicate gold sessions")
     frame["date"] = pd.to_datetime(frame.date)
